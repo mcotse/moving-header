@@ -1,0 +1,1262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Waveline Studio</title>
+
+<!-- Google Fonts: JetBrains Mono -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+
+<style>
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #ffffff;
+    font-family: 'JetBrains Mono', monospace;
+    cursor: none;
+  }
+
+  canvas {
+    display: block;
+    position: fixed;
+    top: 0; left: 0;
+    cursor: none;
+  }
+
+  .lil-gui {
+    --background-color: rgba(10, 10, 14, 0.88);
+    --text-color: #b8b4ae;
+    --title-background-color: rgba(18, 18, 22, 0.95);
+    --title-text-color: #e8e4de;
+    --widget-color: rgba(45, 45, 52, 0.8);
+    --hover-color: rgba(60, 60, 68, 0.8);
+    --focus-color: rgba(75, 75, 82, 0.8);
+    --number-color: #8fb8d0;
+    --string-color: #c4a882;
+    --font-family: 'JetBrains Mono', monospace;
+    --font-size: 11px;
+    --widget-border-radius: 4px;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.06) !important;
+    border-radius: 8px !important;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4) !important;
+  }
+  .lil-gui .title {
+    font-weight: 500;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    font-size: 10px;
+  }
+
+  .lil-gui .controller .param-lock {
+    all: unset !important;
+    display: block !important;
+    width: 10px !important;
+    height: 10px !important;
+    min-width: 10px !important;
+    max-width: 10px !important;
+    min-height: 10px !important;
+    max-height: 10px !important;
+    border-radius: 50% !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.14) !important;
+    background: transparent !important;
+    cursor: pointer !important;
+    flex-shrink: 0 !important;
+    flex-grow: 0 !important;
+    margin: 0 5px 0 8px !important;
+    padding: 0 !important;
+    box-sizing: border-box !important;
+    transition: all 0.2s ease !important;
+  }
+  .lil-gui .controller .param-lock:hover {
+    border-color: rgba(255, 255, 255, 0.45) !important;
+    transform: scale(1.25) !important;
+  }
+  .lil-gui .controller .param-lock.locked {
+    background: #8fb8d0 !important;
+    border-color: #8fb8d0 !important;
+    box-shadow: 0 0 6px rgba(143, 184, 208, 0.45) !important;
+  }
+  .lil-gui .controller .param-lock.locked:hover {
+    background: #a3cce0 !important;
+    border-color: #a3cce0 !important;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="canvas"></canvas>
+
+<script src="https://cdn.jsdelivr.net/npm/lil-gui@0.19.2/dist/lil-gui.umd.js"></script>
+
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+// Waveline Studio — Generative Art Playground
+// ═══════════════════════════════════════════════════════════════════════════
+
+/* ─────────────────────────────────────────────
+   1. PERLIN NOISE
+   ───────────────────────────────────────────── */
+
+class PerlinNoise {
+  constructor(seed) {
+    this.perm = new Uint8Array(512);
+    this.grad = [
+      [1, 1], [-1, 1], [1, -1], [-1, -1],
+      [1, 0], [-1, 0], [0, 1], [0, -1]
+    ];
+    this._buildPermutation(seed);
+  }
+
+  _buildPermutation(seed) {
+    const p = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) p[i] = i;
+    let s = seed || Math.random() * 65536;
+    for (let i = 255; i > 0; i--) {
+      s = (s * 16807 + 0) % 2147483647;
+      const j = s % (i + 1);
+      [p[i], p[j]] = [p[j], p[i]];
+    }
+    for (let i = 0; i < 512; i++) this.perm[i] = p[i & 255];
+  }
+
+  _fade(t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+
+  _dot(gi, x, y) {
+    const g = this.grad[gi & 7];
+    return g[0] * x + g[1] * y;
+  }
+
+  _lerp(a, b, t) { return a + t * (b - a); }
+
+  noise2D(x, y) {
+    const xi = Math.floor(x) & 255;
+    const yi = Math.floor(y) & 255;
+    const xf = x - Math.floor(x);
+    const yf = y - Math.floor(y);
+    const u = this._fade(xf);
+    const v = this._fade(yf);
+    const aa = this.perm[this.perm[xi] + yi];
+    const ab = this.perm[this.perm[xi] + yi + 1];
+    const ba = this.perm[this.perm[xi + 1] + yi];
+    const bb = this.perm[this.perm[xi + 1] + yi + 1];
+    const x1 = this._lerp(this._dot(aa, xf, yf), this._dot(ba, xf - 1, yf), u);
+    const x2 = this._lerp(this._dot(ab, xf, yf - 1), this._dot(bb, xf - 1, yf - 1), u);
+    return this._lerp(x1, x2, v);
+  }
+
+  octaveNoise2D(x, y, octaves) {
+    let val = 0, amp = 1, freq = 1, max = 0;
+    for (let o = 0; o < octaves; o++) {
+      val += this.noise2D(x * freq, y * freq) * amp;
+      max += amp;
+      amp *= 0.5;
+      freq *= 2;
+    }
+    return val / max;
+  }
+}
+
+
+/* ─────────────────────────────────────────────
+   2. CANVAS & RETINA SETUP
+   ───────────────────────────────────────────── */
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const dpr = window.devicePixelRatio || 1;
+
+let W, H;
+
+function resizeCanvas() {
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+}
+
+
+/* ─────────────────────────────────────────────
+   3. PARAMETERS
+   ───────────────────────────────────────────── */
+
+const params = {
+  // Appearance
+  bgColor:    '#ffffff',
+  lineColor:  '#000000',
+  lineWidth:  1.5,
+  lineStyle:  'Solid',
+  opacity:    1.0,
+
+  // Visual Effects
+  trailLength:    0,
+  blendMode:      'source-over',
+  colorMode:      'Solid',
+  gradientColor1: '#ff3366',
+  gradientColor2: '#3366ff',
+  taperAmount:    0,
+
+  // Structure
+  lineCount:  80,
+  resolution: 50,
+  lineSpacing: 1.0,
+  overflow:    0.1,
+
+  // Geometry
+  orientation:     'Vertical',
+  symmetry:        'None',
+  perspectiveTilt: 0,
+  rotation:        0,
+  autoRotateSpeed: 0,
+
+  // Organic Noise
+  amplitude:  30,
+  frequency:  0.008,
+  driftSpeed: 0.3,
+  grouping:   0,
+  groupScale: 0.15,
+  octaves:    1,
+  noiseSeed:  42,
+
+  // Interaction
+  cursorRadius:    150,
+  repulsion:       8,
+  attractMode:     false,
+  springStiffness: 0.03,
+  pushDamping:     0.85,
+  returnDamping:   0.92,
+  forceFalloff:    2,
+  showCursor:      true,
+  showRadius:      false,
+
+  // Physics
+  gravity:        0,
+  shockwaveForce: 15,
+};
+
+
+/* ─────────────────────────────────────────────
+   4. PRESETS
+   ───────────────────────────────────────────── */
+
+const presets = {
+  'Ocean': {
+    bgColor: '#0a1628', lineColor: '#4da6c9', lineWidth: 1.2, lineStyle: 'Solid',
+    opacity: 0.7, trailLength: 0.3, blendMode: 'lighter', colorMode: 'Gradient',
+    gradientColor1: '#1a5276', gradientColor2: '#48c9b0', taperAmount: 0.4,
+    lineCount: 100, resolution: 60, lineSpacing: 0.9, overflow: 0.1,
+    orientation: 'Vertical', symmetry: 'None', perspectiveTilt: 0, rotation: 0, autoRotateSpeed: 0,
+    amplitude: 45, frequency: 0.006, driftSpeed: 0.2, grouping: 15, groupScale: 0.1, octaves: 2,
+    attractMode: false, gravity: 0, shockwaveForce: 15,
+    cursorRadius: 180, repulsion: 6, springStiffness: 0.02, pushDamping: 0.88, returnDamping: 0.94, forceFalloff: 2.5,
+  },
+  'Grass Field': {
+    bgColor: '#e8f5e9', lineColor: '#2e7d32', lineWidth: 1.0, lineStyle: 'Solid',
+    opacity: 0.85, trailLength: 0, blendMode: 'source-over', colorMode: 'Gradient',
+    gradientColor1: '#1b5e20', gradientColor2: '#66bb6a', taperAmount: 0.7,
+    lineCount: 150, resolution: 40, lineSpacing: 0.6, overflow: 0.1,
+    orientation: 'Vertical', symmetry: 'None', perspectiveTilt: 0, rotation: 0, autoRotateSpeed: 0,
+    amplitude: 15, frequency: 0.012, driftSpeed: 0.15, grouping: 10, groupScale: 0.2, octaves: 2,
+    attractMode: false, gravity: 0.8, shockwaveForce: 10,
+    cursorRadius: 120, repulsion: 10, springStiffness: 0.04, pushDamping: 0.82, returnDamping: 0.90, forceFalloff: 1.8,
+  },
+  'Northern Lights': {
+    bgColor: '#0a0a1a', lineColor: '#00ff88', lineWidth: 2.0, lineStyle: 'Solid',
+    opacity: 0.6, trailLength: 0.85, blendMode: 'lighter', colorMode: 'Rainbow',
+    gradientColor1: '#ff3366', gradientColor2: '#3366ff', taperAmount: 0.3,
+    lineCount: 60, resolution: 70, lineSpacing: 1.2, overflow: 0.15,
+    orientation: 'Horizontal', symmetry: 'None', perspectiveTilt: 0, rotation: 0, autoRotateSpeed: 0,
+    amplitude: 80, frequency: 0.004, driftSpeed: 0.1, grouping: 30, groupScale: 0.08, octaves: 3,
+    attractMode: false, gravity: 0, shockwaveForce: 20,
+    cursorRadius: 250, repulsion: 5, springStiffness: 0.01, pushDamping: 0.92, returnDamping: 0.96, forceFalloff: 2,
+  },
+  'Barcode': {
+    bgColor: '#ffffff', lineColor: '#000000', lineWidth: 2.5, lineStyle: 'Solid',
+    opacity: 1.0, trailLength: 0, blendMode: 'source-over', colorMode: 'Solid',
+    gradientColor1: '#ff3366', gradientColor2: '#3366ff', taperAmount: 0,
+    lineCount: 60, resolution: 20, lineSpacing: 1.0, overflow: 0.05,
+    orientation: 'Vertical', symmetry: 'None', perspectiveTilt: 0, rotation: 0, autoRotateSpeed: 0,
+    amplitude: 0, frequency: 0.008, driftSpeed: 0, grouping: 0, groupScale: 0.15, octaves: 1,
+    attractMode: false, gravity: 0, shockwaveForce: 20,
+    cursorRadius: 100, repulsion: 12, springStiffness: 0.05, pushDamping: 0.80, returnDamping: 0.90, forceFalloff: 1.5,
+  },
+  'Heartbeat': {
+    bgColor: '#1a0a0a', lineColor: '#ff1744', lineWidth: 1.8, lineStyle: 'Solid',
+    opacity: 0.9, trailLength: 0.5, blendMode: 'lighter', colorMode: 'Gradient',
+    gradientColor1: '#ff1744', gradientColor2: '#ff6e40', taperAmount: 0,
+    lineCount: 40, resolution: 80, lineSpacing: 1.5, overflow: 0.1,
+    orientation: 'Vertical', symmetry: 'Horizontal', perspectiveTilt: 0, rotation: 0, autoRotateSpeed: 0,
+    amplitude: 60, frequency: 0.02, driftSpeed: 0.8, grouping: 0, groupScale: 0.15, octaves: 1,
+    attractMode: false, gravity: 0, shockwaveForce: 25,
+    cursorRadius: 200, repulsion: 15, springStiffness: 0.04, pushDamping: 0.82, returnDamping: 0.88, forceFalloff: 2,
+  },
+  'Silk': {
+    bgColor: '#f5f0eb', lineColor: '#8d8680', lineWidth: 0.6, lineStyle: 'Solid',
+    opacity: 0.5, trailLength: 0, blendMode: 'source-over', colorMode: 'Solid',
+    gradientColor1: '#ff3366', gradientColor2: '#3366ff', taperAmount: 0.5,
+    lineCount: 180, resolution: 60, lineSpacing: 0.5, overflow: 0.1,
+    orientation: 'Vertical', symmetry: 'None', perspectiveTilt: 0, rotation: 0, autoRotateSpeed: 0,
+    amplitude: 20, frequency: 0.005, driftSpeed: 0.08, grouping: 5, groupScale: 0.3, octaves: 2,
+    attractMode: false, gravity: 0, shockwaveForce: 8,
+    cursorRadius: 200, repulsion: 4, springStiffness: 0.02, pushDamping: 0.90, returnDamping: 0.95, forceFalloff: 2.5,
+  },
+  'Sea Urchin': {
+    bgColor: '#0d1117', lineColor: '#58a6ff', lineWidth: 1.2, lineStyle: 'Solid',
+    opacity: 0.8, trailLength: 0.6, blendMode: 'lighter', colorMode: 'Rainbow',
+    gradientColor1: '#ff3366', gradientColor2: '#3366ff', taperAmount: 0.6,
+    lineCount: 80, resolution: 50, lineSpacing: 1.0, overflow: 0.1,
+    orientation: 'Radial', symmetry: 'None', perspectiveTilt: 0, rotation: 0, autoRotateSpeed: 5,
+    amplitude: 30, frequency: 0.008, driftSpeed: 0.3, grouping: 0, groupScale: 0.15, octaves: 2,
+    attractMode: false, gravity: 0, shockwaveForce: 20,
+    cursorRadius: 150, repulsion: 8, springStiffness: 0.03, pushDamping: 0.85, returnDamping: 0.92, forceFalloff: 2,
+  },
+  'Kaleidoscope': {
+    bgColor: '#1a1a2e', lineColor: '#e94560', lineWidth: 1.5, lineStyle: 'Solid',
+    opacity: 0.7, trailLength: 0.7, blendMode: 'lighter', colorMode: 'Rainbow',
+    gradientColor1: '#ff3366', gradientColor2: '#3366ff', taperAmount: 0.2,
+    lineCount: 50, resolution: 50, lineSpacing: 1.0, overflow: 0.15,
+    orientation: 'Vertical', symmetry: 'Both', perspectiveTilt: 0, rotation: 0, autoRotateSpeed: 8,
+    amplitude: 50, frequency: 0.01, driftSpeed: 0.4, grouping: 20, groupScale: 0.15, octaves: 2,
+    attractMode: false, gravity: 0, shockwaveForce: 20,
+    cursorRadius: 180, repulsion: 10, springStiffness: 0.03, pushDamping: 0.85, returnDamping: 0.92, forceFalloff: 2,
+  },
+  'Hallway': {
+    bgColor: '#1c1c1c', lineColor: '#e0e0e0', lineWidth: 1.0, lineStyle: 'Solid',
+    opacity: 0.9, trailLength: 0, blendMode: 'source-over', colorMode: 'Solid',
+    gradientColor1: '#ff3366', gradientColor2: '#3366ff', taperAmount: 0,
+    lineCount: 80, resolution: 50, lineSpacing: 1.0, overflow: 0.1,
+    orientation: 'Vertical', symmetry: 'None', perspectiveTilt: 0.7, rotation: 0, autoRotateSpeed: 0,
+    amplitude: 10, frequency: 0.008, driftSpeed: 0.15, grouping: 0, groupScale: 0.15, octaves: 1,
+    attractMode: false, gravity: 0, shockwaveForce: 15,
+    cursorRadius: 150, repulsion: 8, springStiffness: 0.03, pushDamping: 0.85, returnDamping: 0.92, forceFalloff: 2,
+  },
+};
+
+
+/* ─────────────────────────────────────────────
+   5. HELPERS
+   ───────────────────────────────────────────── */
+
+function hexToRGBA(hex, alpha) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function lerpColor(hex1, hex2, t) {
+  const r1 = parseInt(hex1.slice(1, 3), 16), g1 = parseInt(hex1.slice(3, 5), 16), b1 = parseInt(hex1.slice(5, 7), 16);
+  const r2 = parseInt(hex2.slice(1, 3), 16), g2 = parseInt(hex2.slice(3, 5), 16), b2 = parseInt(hex2.slice(5, 7), 16);
+  const r = Math.round(r1 + (r2 - r1) * t);
+  const g = Math.round(g1 + (g2 - g1) * t);
+  const b = Math.round(b1 + (b2 - b1) * t);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function getLineColor(lineIndex) {
+  if (params.colorMode === 'Rainbow') {
+    const hue = (lineIndex / lines.length) * 360;
+    return `hsl(${hue}, 80%, 55%)`;
+  } else if (params.colorMode === 'Gradient') {
+    return lerpColor(params.gradientColor1, params.gradientColor2, lineIndex / Math.max(1, lines.length - 1));
+  }
+  return params.lineColor;
+}
+
+function computeNoise(baseX, y) {
+  if (params.octaves <= 1) {
+    return perlin.noise2D(baseX * 0.01 + timeOffset, y * params.frequency);
+  }
+  return perlin.octaveNoise2D(baseX * 0.01 + timeOffset, y * params.frequency, params.octaves);
+}
+
+function getScreenPos(lineIndex, p, noiseVal) {
+  const worldX = p.baseX + noiseVal * params.amplitude + p.dispX;
+  const worldY = p.y + p.dispY;
+
+  switch (params.orientation) {
+    case 'Horizontal':
+      return [worldY * (W / H), worldX * (H / W)];
+    case 'Radial': {
+      const angle = (lineIndex / lines.length) * Math.PI * 2;
+      const maxR = Math.min(W, H) * 0.42;
+      const radius = (p.y / H) * maxR;
+      const tangent = worldX - p.baseX;
+      return [
+        W / 2 + Math.cos(angle) * radius - Math.sin(angle) * tangent,
+        H / 2 + Math.sin(angle) * radius + Math.cos(angle) * tangent,
+      ];
+    }
+    default:
+      return [worldX, worldY];
+  }
+}
+
+function getDashPattern(lw) {
+  switch (params.lineStyle) {
+    case 'Dotted': return [lw, lw * 3];
+    case 'Dashed': return [lw * 5, lw * 4];
+    default:       return [];
+  }
+}
+
+function getCursorColor() {
+  const hex = params.bgColor.replace('#', '');
+  const r = parseInt(hex.substring(0, 2), 16) / 255;
+  const g = parseInt(hex.substring(2, 4), 16) / 255;
+  const b = parseInt(hex.substring(4, 6), 16) / 255;
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance > 0.5
+    ? 'rgba(0, 0, 0, 0.15)'
+    : 'rgba(255, 255, 255, 0.15)';
+}
+
+
+/* ─────────────────────────────────────────────
+   6. LINE SYSTEM
+   ───────────────────────────────────────────── */
+
+let perlin = new PerlinNoise(42);
+let lines = [];
+let timeOffset = 0;
+let autoRotationAngle = 0;
+
+function initLines() {
+  lines = [];
+  const overflowX = params.overflow * W;
+  const overflowY = params.overflow * H;
+  const effectiveW = W + 2 * overflowX;
+  const effectiveH = H + 2 * overflowY;
+
+  const baseSpacing = (effectiveW / (params.lineCount + 1)) * params.lineSpacing;
+  const totalWidth = baseSpacing * (params.lineCount - 1);
+  const startX = -overflowX + (effectiveW - totalWidth) / 2;
+
+  for (let i = 0; i < params.lineCount; i++) {
+    const normalizedPos = params.lineCount > 1 ? i / (params.lineCount - 1) : 0.5;
+
+    // Perspective tilt: redistribute line positions
+    let adjustedPos;
+    if (params.perspectiveTilt === 0) {
+      adjustedPos = normalizedPos;
+    } else if (params.perspectiveTilt > 0) {
+      adjustedPos = Math.pow(normalizedPos, 1 + params.perspectiveTilt * 3);
+    } else {
+      adjustedPos = 1 - Math.pow(1 - normalizedPos, 1 + Math.abs(params.perspectiveTilt) * 3);
+    }
+
+    let baseX = startX + totalWidth * adjustedPos;
+
+    // Grouping: noise-based offset clusters lines together
+    if (params.grouping > 0) {
+      const groupNoise = perlin.noise2D(i * params.groupScale, 100);
+      baseX += groupNoise * params.grouping;
+    }
+
+    const pts = [];
+    for (let j = 0; j <= params.resolution; j++) {
+      const y = -overflowY + (j / params.resolution) * effectiveH;
+      pts.push({
+        baseX: baseX,
+        y: y,
+        dispX: 0,
+        dispY: 0,
+        velX: 0,
+        velY: 0,
+      });
+    }
+    lines.push(pts);
+  }
+}
+
+
+/* ─────────────────────────────────────────────
+   7. SHOCKWAVE STATE
+   ───────────────────────────────────────────── */
+
+let shockwaves = [];
+
+
+/* ─────────────────────────────────────────────
+   8. MOUSE / TOUCH STATE
+   ───────────────────────────────────────────── */
+
+let mouseX = -9999, mouseY = -9999;
+let mouseOnCanvas = false;
+
+canvas.addEventListener('mousemove', (e) => {
+  mouseX = e.clientX;
+  mouseY = e.clientY;
+  mouseOnCanvas = true;
+});
+
+canvas.addEventListener('mouseleave', () => {
+  mouseOnCanvas = false;
+});
+
+canvas.addEventListener('click', (e) => {
+  if (params.shockwaveForce > 0) {
+    shockwaves.push({
+      x: e.clientX,
+      y: e.clientY,
+      radius: 0,
+      strength: params.shockwaveForce,
+    });
+  }
+});
+
+canvas.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  const t = e.touches[0];
+  mouseX = t.clientX;
+  mouseY = t.clientY;
+  mouseOnCanvas = true;
+}, { passive: false });
+
+canvas.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  const t = e.touches[0];
+  mouseX = t.clientX;
+  mouseY = t.clientY;
+  mouseOnCanvas = true;
+}, { passive: false });
+
+canvas.addEventListener('touchend', (e) => {
+  // Trigger shockwave on tap
+  if (params.shockwaveForce > 0) {
+    shockwaves.push({ x: mouseX, y: mouseY, radius: 0, strength: params.shockwaveForce });
+  }
+  mouseOnCanvas = false;
+});
+
+
+/* ─────────────────────────────────────────────
+   9. PHYSICS UPDATE
+   ───────────────────────────────────────────── */
+
+function updatePhysics(dt) {
+  timeOffset += params.driftSpeed * dt;
+  autoRotationAngle += params.autoRotateSpeed * dt;
+
+  // Update shockwaves
+  for (const wave of shockwaves) {
+    wave.radius += 400 * dt;
+    wave.strength *= Math.pow(0.3, dt);
+  }
+  shockwaves = shockwaves.filter(w => w.strength > 0.05 && w.radius < Math.max(W, H) * 1.5);
+
+  const forceDir = params.attractMode ? -1 : 1;
+
+  for (let i = 0; i < lines.length; i++) {
+    const pts = lines[i];
+    for (let j = 0; j < pts.length; j++) {
+      const p = pts[j];
+
+      const noiseVal = computeNoise(p.baseX, p.y);
+      const restX = p.baseX + noiseVal * params.amplitude;
+      const currentX = restX + p.dispX;
+      const currentY = p.y + p.dispY;
+
+      let isBeingPushed = false;
+
+      // Cursor interaction
+      if (mouseOnCanvas) {
+        const dx = currentX - mouseX;
+        const dy = currentY - mouseY;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist < params.cursorRadius && dist > 0) {
+          const t = 1 - dist / params.cursorRadius;
+          const force = Math.pow(t, params.forceFalloff) * params.repulsion;
+          p.velX += (dx / dist) * force * forceDir;
+          p.velY += (dy / dist) * force * forceDir;
+          isBeingPushed = true;
+        }
+      }
+
+      // Shockwave interaction
+      for (const wave of shockwaves) {
+        const dx = currentX - wave.x;
+        const dy = currentY - wave.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const waveWidth = 60;
+        const distToFront = Math.abs(dist - wave.radius);
+
+        if (distToFront < waveWidth && dist > 0) {
+          const proximity = 1 - distToFront / waveWidth;
+          const force = proximity * wave.strength * 0.5;
+          p.velX += (dx / dist) * force;
+          p.velY += (dy / dist) * force;
+        }
+      }
+
+      // Gravity
+      if (params.gravity > 0) {
+        p.velY += params.gravity * 0.15;
+      }
+
+      // Spring restoring force
+      p.velX -= params.springStiffness * p.dispX;
+      p.velY -= params.springStiffness * p.dispY;
+
+      // Damping
+      const damp = isBeingPushed ? params.pushDamping : params.returnDamping;
+      p.velX *= damp;
+      p.velY *= damp;
+
+      // Integrate
+      p.dispX += p.velX;
+      p.dispY += p.velY;
+    }
+  }
+}
+
+
+/* ─────────────────────────────────────────────
+   10. RENDERING
+   ───────────────────────────────────────────── */
+
+let isSaving = false;
+
+function drawAllLines() {
+  const useTaper = params.taperAmount > 0;
+  const usePerLineColor = params.colorMode !== 'Solid';
+
+  for (let i = 0; i < lines.length; i++) {
+    const pts = lines[i];
+    if (pts.length < 2) continue;
+
+    const color = usePerLineColor ? getLineColor(i) : params.lineColor;
+    ctx.strokeStyle = color;
+
+    if (useTaper) {
+      // Segment-by-segment rendering for taper
+      for (let j = 0; j < pts.length - 1; j++) {
+        const t0 = j / (pts.length - 1);
+        const t1 = (j + 1) / (pts.length - 1);
+        const taper0 = 1 - params.taperAmount * (1 - Math.sin(t0 * Math.PI));
+        const taper1 = 1 - params.taperAmount * (1 - Math.sin(t1 * Math.PI));
+        const avgTaper = (taper0 + taper1) * 0.5;
+        ctx.lineWidth = params.lineWidth * Math.max(0.1, avgTaper);
+
+        const na = computeNoise(pts[j].baseX, pts[j].y);
+        const [ax, ay] = getScreenPos(i, pts[j], na);
+        const nb = computeNoise(pts[j + 1].baseX, pts[j + 1].y);
+        const [bx, by] = getScreenPos(i, pts[j + 1], nb);
+
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+      }
+    } else {
+      // Fast path: single path per line
+      ctx.lineWidth = params.lineWidth;
+      ctx.beginPath();
+
+      const fn = computeNoise(pts[0].baseX, pts[0].y);
+      const [sx, sy] = getScreenPos(i, pts[0], fn);
+      ctx.moveTo(sx, sy);
+
+      for (let j = 0; j < pts.length - 1; j++) {
+        const na = computeNoise(pts[j].baseX, pts[j].y);
+        const [ax, ay] = getScreenPos(i, pts[j], na);
+        const nb = computeNoise(pts[j + 1].baseX, pts[j + 1].y);
+        const [bx, by] = getScreenPos(i, pts[j + 1], nb);
+
+        if (j < pts.length - 2) {
+          ctx.quadraticCurveTo(ax, ay, (ax + bx) * 0.5, (ay + by) * 0.5);
+        } else {
+          ctx.quadraticCurveTo(ax, ay, bx, by);
+        }
+      }
+
+      ctx.stroke();
+    }
+  }
+}
+
+function render() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  // Background with trail support
+  if (params.trailLength > 0) {
+    ctx.fillStyle = hexToRGBA(params.bgColor, 1 - params.trailLength);
+    ctx.fillRect(0, 0, W, H);
+  } else {
+    ctx.fillStyle = params.bgColor;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  ctx.save();
+
+  // Rotation
+  const totalRotation = params.rotation + autoRotationAngle;
+  if (totalRotation !== 0) {
+    ctx.translate(W / 2, H / 2);
+    ctx.rotate(totalRotation * Math.PI / 180);
+    ctx.translate(-W / 2, -H / 2);
+  }
+
+  // Blend mode
+  ctx.globalCompositeOperation = params.blendMode;
+  ctx.globalAlpha = params.opacity;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.setLineDash(getDashPattern(params.lineWidth));
+
+  // Symmetry passes
+  const passes = [];
+  switch (params.symmetry) {
+    case 'Horizontal': passes.push('normal', 'mirrorH'); break;
+    case 'Vertical':   passes.push('normal', 'mirrorV'); break;
+    case 'Both':       passes.push('normal', 'mirrorH', 'mirrorV', 'mirrorBoth'); break;
+    default:           passes.push('normal'); break;
+  }
+
+  for (const pass of passes) {
+    ctx.save();
+    if (pass === 'mirrorH') {
+      ctx.translate(W, 0);
+      ctx.scale(-1, 1);
+    } else if (pass === 'mirrorV') {
+      ctx.translate(0, H);
+      ctx.scale(1, -1);
+    } else if (pass === 'mirrorBoth') {
+      ctx.translate(W, H);
+      ctx.scale(-1, -1);
+    }
+    drawAllLines();
+    ctx.restore();
+  }
+
+  ctx.restore();
+
+  // Reset compositing
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1.0;
+  ctx.setLineDash([]);
+
+  // Cursor circle
+  if (mouseOnCanvas && !isSaving && params.showRadius) {
+    ctx.strokeStyle = getCursorColor();
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(mouseX, mouseY, params.cursorRadius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+
+/* ─────────────────────────────────────────────
+   11. ANIMATION LOOP
+   ───────────────────────────────────────────── */
+
+let lastTime = 0;
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+  updatePhysics(dt);
+  render();
+}
+
+
+/* ─────────────────────────────────────────────
+   12. UTILITY FUNCTIONS
+   ───────────────────────────────────────────── */
+
+let gui;
+const locks = new Set();
+
+function savePNG() {
+  isSaving = true;
+  render();
+  isSaving = false;
+  const link = document.createElement('a');
+  link.download = 'waveline-' + Date.now() + '.png';
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+}
+
+function applyPreset(name) {
+  const preset = presets[name];
+  if (!preset) return;
+  for (const key of Object.keys(preset)) {
+    if (!locks.has(key)) params[key] = preset[key];
+  }
+  perlin = new PerlinNoise(params.noiseSeed);
+  initLines();
+  gui.controllersRecursive().forEach(c => c.updateDisplay());
+}
+
+function randomize() {
+  const rc = () => '#' + Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0');
+  const set = (key, val) => { if (!locks.has(key)) params[key] = val; };
+
+  set('bgColor',     rc());
+  set('lineColor',   rc());
+  set('lineWidth',   +(0.5 + Math.random() * 6).toFixed(1));
+  set('lineStyle',   ['Solid', 'Dotted', 'Dashed'][Math.floor(Math.random() * 3)]);
+  set('opacity',     +(0.15 + Math.random() * 0.85).toFixed(2));
+
+  set('trailLength',    +(Math.random() * 0.95).toFixed(2));
+  set('blendMode',      ['source-over', 'multiply', 'screen', 'overlay', 'lighter'][Math.floor(Math.random() * 5)]);
+  set('colorMode',      ['Solid', 'Rainbow', 'Gradient'][Math.floor(Math.random() * 3)]);
+  set('gradientColor1', rc());
+  set('gradientColor2', rc());
+  set('taperAmount',    +(Math.random() * 0.9).toFixed(2));
+
+  set('lineCount',   Math.round(10 + Math.random() * 150));
+  set('resolution',  Math.round(10 + Math.random() * 60));
+  set('lineSpacing', +(0.3 + Math.random() * 2.2).toFixed(2));
+  set('overflow',    +(Math.random() * 0.3).toFixed(2));
+
+  set('orientation',     ['Vertical', 'Horizontal', 'Radial'][Math.floor(Math.random() * 3)]);
+  set('symmetry',        ['None', 'Horizontal', 'Vertical', 'Both'][Math.floor(Math.random() * 4)]);
+  set('perspectiveTilt', +((Math.random() * 2 - 1) * 0.8).toFixed(2));
+  set('rotation',        Math.round(Math.random() * 360));
+  set('autoRotateSpeed', +(Math.random() * 15).toFixed(1));
+
+  set('amplitude',   Math.round(Math.random() * 120));
+  set('frequency',   +(0.001 + Math.random() * 0.04).toFixed(3));
+  set('driftSpeed',  +(Math.random() * 1.5).toFixed(2));
+  set('grouping',    Math.round(Math.random() * 80));
+  set('groupScale',  +(0.02 + Math.random() * 0.5).toFixed(2));
+  set('octaves',     Math.floor(1 + Math.random() * 5));
+  set('noiseSeed',   Math.floor(1 + Math.random() * 998));
+
+  set('cursorRadius',    Math.round(30 + Math.random() * 350));
+  set('repulsion',       +(Math.random() * 25).toFixed(1));
+  set('attractMode',     Math.random() > 0.7);
+  set('springStiffness', +(0.005 + Math.random() * 0.15).toFixed(3));
+  set('pushDamping',     +(0.55 + Math.random() * 0.4).toFixed(2));
+  set('returnDamping',   +(0.55 + Math.random() * 0.4).toFixed(2));
+  set('forceFalloff',    +(0.2 + Math.random() * 5.8).toFixed(1));
+
+  set('gravity',        +(Math.random() * 3).toFixed(1));
+  set('shockwaveForce', +(Math.random() * 30).toFixed(1));
+
+  perlin = new PerlinNoise(params.noiseSeed);
+  initLines();
+  gui.controllersRecursive().forEach(c => c.updateDisplay());
+}
+
+function exploreSimilar() {
+  const vary = (val, min, max, pct) => {
+    pct = pct || 0.18;
+    const delta = val * pct * (Math.random() * 2 - 1);
+    return Math.max(min, Math.min(max, val + delta));
+  };
+
+  const varyColor = (hex, amount) => {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    const v = (c) => Math.max(0, Math.min(255, c + Math.round((Math.random() * 2 - 1) * amount)));
+    return '#' + [v(r), v(g), v(b)].map(c => c.toString(16).padStart(2, '0')).join('');
+  };
+
+  const set = (key, val) => { if (!locks.has(key)) params[key] = val; };
+
+  set('bgColor',     varyColor(params.bgColor, 25));
+  set('lineColor',   varyColor(params.lineColor, 25));
+  set('lineWidth',   +vary(params.lineWidth, 0.5, 10, 0.15).toFixed(1));
+  set('opacity',     +vary(params.opacity, 0.05, 1.0, 0.1).toFixed(2));
+
+  set('trailLength',    +vary(params.trailLength, 0, 0.99, 0.2).toFixed(2));
+  set('gradientColor1', varyColor(params.gradientColor1, 25));
+  set('gradientColor2', varyColor(params.gradientColor2, 25));
+  set('taperAmount',    +vary(params.taperAmount, 0, 1, 0.2).toFixed(2));
+
+  set('lineCount',   Math.round(vary(params.lineCount, 5, 200, 0.15)));
+  set('resolution',  Math.round(vary(params.resolution, 5, 100, 0.12)));
+  set('lineSpacing', +vary(params.lineSpacing, 0.2, 3.0, 0.15).toFixed(2));
+  set('overflow',    +vary(params.overflow, 0, 0.5, 0.2).toFixed(2));
+
+  set('perspectiveTilt', +vary(params.perspectiveTilt, -1, 1, 0.2).toFixed(2));
+  set('autoRotateSpeed', +vary(params.autoRotateSpeed, 0, 30, 0.2).toFixed(1));
+
+  set('amplitude',   Math.round(vary(params.amplitude, 0, 150, 0.2)));
+  set('frequency',   +vary(params.frequency, 0.001, 0.05, 0.2).toFixed(3));
+  set('driftSpeed',  +vary(params.driftSpeed, 0, 2, 0.15).toFixed(2));
+  set('grouping',    Math.round(vary(params.grouping, 0, 100, 0.2)));
+  set('groupScale',  +vary(params.groupScale, 0.01, 1.0, 0.2).toFixed(2));
+
+  set('cursorRadius',    Math.round(vary(params.cursorRadius, 10, 500, 0.15)));
+  set('repulsion',       +vary(params.repulsion, 0, 30, 0.15).toFixed(1));
+  set('springStiffness', +vary(params.springStiffness, 0.001, 0.2, 0.15).toFixed(3));
+  set('pushDamping',     +vary(params.pushDamping, 0.5, 0.99, 0.1).toFixed(2));
+  set('returnDamping',   +vary(params.returnDamping, 0.5, 0.99, 0.1).toFixed(2));
+  set('forceFalloff',    +vary(params.forceFalloff, 0.2, 6, 0.2).toFixed(1));
+
+  set('gravity',        +vary(params.gravity, 0, 5, 0.2).toFixed(1));
+  set('shockwaveForce', +vary(params.shockwaveForce, 0, 30, 0.2).toFixed(1));
+
+  perlin = new PerlinNoise(params.noiseSeed);
+  initLines();
+  gui.controllersRecursive().forEach(c => c.updateDisplay());
+}
+
+function exportCode() {
+  const config = JSON.stringify(params, null, 2);
+  const noiseSource = PerlinNoise.toString();
+
+  const parts = [];
+  parts.push('<!DOCTYPE html>');
+  parts.push('<html lang="en">');
+  parts.push('<head>');
+  parts.push('<meta charset="UTF-8">');
+  parts.push('<meta name="viewport" content="width=device-width, initial-scale=1.0">');
+  parts.push('<title>Waveline Art</title>');
+  parts.push('<style>*{margin:0;padding:0;box-sizing:border-box}html,body{width:100%;height:100%;overflow:hidden}canvas{display:block;position:fixed;top:0;left:0;cursor:none}</style>');
+  parts.push('</head>');
+  parts.push('<body>');
+  parts.push('<canvas id="canvas"></canvas>');
+  parts.push('<script>');
+  parts.push(noiseSource);
+  parts.push('');
+  parts.push('const P = ' + config + ';');
+  parts.push('');
+  parts.push('const canvas = document.getElementById("canvas");');
+  parts.push('const ctx = canvas.getContext("2d");');
+  parts.push('const dpr = window.devicePixelRatio || 1;');
+  parts.push('const perlin = new PerlinNoise(P.noiseSeed || 42);');
+  parts.push('let W, H, lines = [], timeOffset = 0, lastTime = 0, autoRot = 0;');
+  parts.push('let mouseX = -9999, mouseY = -9999, mouseOn = false;');
+  parts.push('');
+  parts.push('function hexRGBA(hex, a) { const r=parseInt(hex.slice(1,3),16),g=parseInt(hex.slice(3,5),16),b=parseInt(hex.slice(5,7),16); return "rgba("+r+","+g+","+b+","+a+")"; }');
+  parts.push('function lerpCol(h1,h2,t){const r1=parseInt(h1.slice(1,3),16),g1=parseInt(h1.slice(3,5),16),b1=parseInt(h1.slice(5,7),16),r2=parseInt(h2.slice(1,3),16),g2=parseInt(h2.slice(3,5),16),b2=parseInt(h2.slice(5,7),16);return "rgb("+Math.round(r1+(r2-r1)*t)+","+Math.round(g1+(g2-g1)*t)+","+Math.round(b1+(b2-b1)*t)+")";}');
+  parts.push('function cNoise(bx,y){return P.octaves>1?perlin.octaveNoise2D(bx*0.01+timeOffset,y*P.frequency,P.octaves):perlin.noise2D(bx*0.01+timeOffset,y*P.frequency);}');
+  parts.push('function scrPos(li,p,nv){const wx=p.baseX+nv*P.amplitude+p.dispX,wy=p.y+p.dispY;if(P.orientation==="Horizontal")return[wy*(W/H),wx*(H/W)];if(P.orientation==="Radial"){const a=(li/lines.length)*Math.PI*2,mr=Math.min(W,H)*0.42,r=(p.y/H)*mr,t=wx-p.baseX;return[W/2+Math.cos(a)*r-Math.sin(a)*t,H/2+Math.sin(a)*r+Math.cos(a)*t];}return[wx,wy];}');
+  parts.push('');
+  parts.push('function resize() {');
+  parts.push('  W = innerWidth; H = innerHeight;');
+  parts.push('  canvas.width = W * dpr; canvas.height = H * dpr;');
+  parts.push('  canvas.style.width = W + "px"; canvas.style.height = H + "px";');
+  parts.push('  initLines();');
+  parts.push('}');
+  parts.push('');
+  parts.push('function initLines() {');
+  parts.push('  lines = [];');
+  parts.push('  const oX=(P.overflow||0)*W, oY=(P.overflow||0)*H, eW=W+2*oX, eH=H+2*oY;');
+  parts.push('  const sp = (eW / (P.lineCount + 1)) * P.lineSpacing;');
+  parts.push('  const tw = sp * (P.lineCount - 1);');
+  parts.push('  const sx = -oX + (eW - tw) / 2;');
+  parts.push('  for (let i = 0; i < P.lineCount; i++) {');
+  parts.push('    const np = P.lineCount>1?i/(P.lineCount-1):0.5;');
+  parts.push('    let ap=np; if(P.perspectiveTilt>0)ap=Math.pow(np,1+P.perspectiveTilt*3);else if(P.perspectiveTilt<0)ap=1-Math.pow(1-np,1+Math.abs(P.perspectiveTilt)*3);');
+  parts.push('    let bx = sx + tw * ap;');
+  parts.push('    if (P.grouping > 0) bx += perlin.noise2D(i * P.groupScale, 100) * P.grouping;');
+  parts.push('    const pts = [];');
+  parts.push('    for (let j = 0; j <= P.resolution; j++)');
+  parts.push('      pts.push({ baseX: bx, y: -oY + (j / P.resolution) * eH, dispX: 0, dispY: 0, velX: 0, velY: 0 });');
+  parts.push('    lines.push(pts);');
+  parts.push('  }');
+  parts.push('}');
+  parts.push('');
+  parts.push('function update(dt) {');
+  parts.push('  timeOffset += P.driftSpeed * dt;');
+  parts.push('  autoRot += (P.autoRotateSpeed||0) * dt;');
+  parts.push('  const fd = P.attractMode ? -1 : 1;');
+  parts.push('  for (let i = 0; i < lines.length; i++) {');
+  parts.push('    const pts = lines[i];');
+  parts.push('    for (let j = 0; j < pts.length; j++) {');
+  parts.push('      const p = pts[j];');
+  parts.push('      const nv = cNoise(p.baseX, p.y);');
+  parts.push('      const rx = p.baseX + nv * P.amplitude;');
+  parts.push('      const cx = rx + p.dispX, cy = p.y + p.dispY;');
+  parts.push('      let pushed = false;');
+  parts.push('      if (mouseOn) {');
+  parts.push('        const dx = cx - mouseX, dy = cy - mouseY;');
+  parts.push('        const d = Math.sqrt(dx * dx + dy * dy);');
+  parts.push('        if (d < P.cursorRadius && d > 0) {');
+  parts.push('          const t = 1 - d / P.cursorRadius;');
+  parts.push('          const f = Math.pow(t, P.forceFalloff) * P.repulsion;');
+  parts.push('          p.velX += (dx / d) * f * fd;');
+  parts.push('          p.velY += (dy / d) * f * fd;');
+  parts.push('          pushed = true;');
+  parts.push('        }');
+  parts.push('      }');
+  parts.push('      if(P.gravity>0)p.velY+=P.gravity*0.15;');
+  parts.push('      p.velX -= P.springStiffness * p.dispX;');
+  parts.push('      p.velY -= P.springStiffness * p.dispY;');
+  parts.push('      const dm = pushed ? P.pushDamping : P.returnDamping;');
+  parts.push('      p.velX *= dm; p.velY *= dm;');
+  parts.push('      p.dispX += p.velX; p.dispY += p.velY;');
+  parts.push('    }');
+  parts.push('  }');
+  parts.push('}');
+  parts.push('');
+  parts.push('function getDash(lw) {');
+  parts.push('  if (P.lineStyle === "Dotted") return [lw, lw * 3];');
+  parts.push('  if (P.lineStyle === "Dashed") return [lw * 5, lw * 4];');
+  parts.push('  return [];');
+  parts.push('}');
+  parts.push('');
+  parts.push('function render() {');
+  parts.push('  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);');
+  parts.push('  if(P.trailLength>0){ctx.fillStyle=hexRGBA(P.bgColor,1-P.trailLength);}else{ctx.fillStyle=P.bgColor;}');
+  parts.push('  ctx.fillRect(0, 0, W, H);');
+  parts.push('  ctx.save();');
+  parts.push('  const tr=P.rotation+autoRot;if(tr!==0){ctx.translate(W/2,H/2);ctx.rotate(tr*Math.PI/180);ctx.translate(-W/2,-H/2);}');
+  parts.push('  ctx.globalCompositeOperation=P.blendMode||"source-over";');
+  parts.push('  ctx.globalAlpha = P.opacity;');
+  parts.push('  ctx.lineCap = "round"; ctx.lineJoin = "round";');
+  parts.push('  ctx.setLineDash(getDash(P.lineWidth));');
+  parts.push('  const passes=[];');
+  parts.push('  if(P.symmetry==="Horizontal")passes.push("n","mH");else if(P.symmetry==="Vertical")passes.push("n","mV");else if(P.symmetry==="Both")passes.push("n","mH","mV","mB");else passes.push("n");');
+  parts.push('  for(const pass of passes){');
+  parts.push('    ctx.save();');
+  parts.push('    if(pass==="mH"){ctx.translate(W,0);ctx.scale(-1,1);}else if(pass==="mV"){ctx.translate(0,H);ctx.scale(1,-1);}else if(pass==="mB"){ctx.translate(W,H);ctx.scale(-1,-1);}');
+  parts.push('    for (let i = 0; i < lines.length; i++) {');
+  parts.push('      const pts = lines[i];');
+  parts.push('      if (pts.length < 2) continue;');
+  parts.push('      if(P.colorMode==="Rainbow")ctx.strokeStyle="hsl("+(i/lines.length*360)+",80%,55%)";');
+  parts.push('      else if(P.colorMode==="Gradient")ctx.strokeStyle=lerpCol(P.gradientColor1,P.gradientColor2,i/Math.max(1,lines.length-1));');
+  parts.push('      else ctx.strokeStyle=P.lineColor;');
+  parts.push('      if(P.taperAmount>0){');
+  parts.push('        for(let j=0;j<pts.length-1;j++){');
+  parts.push('          const t0=j/(pts.length-1),t1=(j+1)/(pts.length-1);');
+  parts.push('          ctx.lineWidth=P.lineWidth*Math.max(0.1,1-P.taperAmount*(1-Math.sin(((t0+t1)/2)*Math.PI)));');
+  parts.push('          const na=cNoise(pts[j].baseX,pts[j].y),nb=cNoise(pts[j+1].baseX,pts[j+1].y);');
+  parts.push('          const[ax,ay]=scrPos(i,pts[j],na),[bx,by]=scrPos(i,pts[j+1],nb);');
+  parts.push('          ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(bx,by);ctx.stroke();');
+  parts.push('        }');
+  parts.push('      }else{');
+  parts.push('        ctx.lineWidth=P.lineWidth;');
+  parts.push('        ctx.beginPath();');
+  parts.push('        const fn=cNoise(pts[0].baseX,pts[0].y);const[sx2,sy2]=scrPos(i,pts[0],fn);ctx.moveTo(sx2,sy2);');
+  parts.push('        for(let j=0;j<pts.length-1;j++){');
+  parts.push('          const na=cNoise(pts[j].baseX,pts[j].y),[ax,ay]=scrPos(i,pts[j],na);');
+  parts.push('          const nb=cNoise(pts[j+1].baseX,pts[j+1].y),[bx,by]=scrPos(i,pts[j+1],nb);');
+  parts.push('          if(j<pts.length-2)ctx.quadraticCurveTo(ax,ay,(ax+bx)*0.5,(ay+by)*0.5);');
+  parts.push('          else ctx.quadraticCurveTo(ax,ay,bx,by);');
+  parts.push('        }');
+  parts.push('        ctx.stroke();');
+  parts.push('      }');
+  parts.push('    }');
+  parts.push('    ctx.restore();');
+  parts.push('  }');
+  parts.push('  ctx.restore();');
+  parts.push('  ctx.globalCompositeOperation="source-over";');
+  parts.push('  ctx.globalAlpha = 1; ctx.setLineDash([]);');
+  parts.push('  if (mouseOn && P.showRadius) {');
+  parts.push('    const hex = P.bgColor.replace("#","");');
+  parts.push('    const lum = (parseInt(hex.substring(0,2),16)*0.2126+parseInt(hex.substring(2,4),16)*0.7152+parseInt(hex.substring(4,6),16)*0.0722)/255;');
+  parts.push('    ctx.strokeStyle = lum > 0.5 ? "rgba(0,0,0,0.15)" : "rgba(255,255,255,0.15)";');
+  parts.push('    ctx.lineWidth = 1; ctx.setLineDash([4,4]);');
+  parts.push('    ctx.beginPath(); ctx.arc(mouseX, mouseY, P.cursorRadius, 0, Math.PI*2); ctx.stroke();');
+  parts.push('    ctx.setLineDash([]);');
+  parts.push('  }');
+  parts.push('}');
+  parts.push('');
+  parts.push('function animate(now) {');
+  parts.push('  requestAnimationFrame(animate);');
+  parts.push('  const dt = Math.min((now - lastTime) / 1000, 0.05);');
+  parts.push('  lastTime = now;');
+  parts.push('  update(dt); render();');
+  parts.push('}');
+  parts.push('');
+  parts.push('canvas.addEventListener("mousemove", e => { mouseX = e.clientX; mouseY = e.clientY; mouseOn = true; });');
+  parts.push('canvas.addEventListener("mouseleave", () => mouseOn = false);');
+  parts.push('canvas.addEventListener("touchstart", e => { e.preventDefault(); mouseX = e.touches[0].clientX; mouseY = e.touches[0].clientY; mouseOn = true; }, { passive: false });');
+  parts.push('canvas.addEventListener("touchmove", e => { e.preventDefault(); mouseX = e.touches[0].clientX; mouseY = e.touches[0].clientY; mouseOn = true; }, { passive: false });');
+  parts.push('canvas.addEventListener("touchend", () => mouseOn = false);');
+  parts.push('window.addEventListener("resize", resize);');
+  parts.push('resize();');
+  parts.push('requestAnimationFrame(animate);');
+  parts.push('<' + '/script>');
+  parts.push('</body>');
+  parts.push('</html>');
+
+  const html = parts.join('\n');
+  const blob = new Blob([html], { type: 'text/html' });
+  const link = document.createElement('a');
+  link.download = 'waveline-embed-' + Date.now() + '.html';
+  link.href = URL.createObjectURL(blob);
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+
+/* ─────────────────────────────────────────────
+   13. GUI SETUP
+   ───────────────────────────────────────────── */
+
+function setupGUI() {
+  gui = new lil.GUI({ title: 'Waveline Studio' });
+
+  // ── Appearance ──
+  const appearance = gui.addFolder('Appearance');
+  appearance.addColor(params, 'bgColor').name('Background');
+  appearance.addColor(params, 'lineColor').name('Line Color');
+  appearance.add(params, 'lineWidth', 0.5, 10, 0.1).name('Line Width');
+  appearance.add(params, 'lineStyle', ['Solid', 'Dotted', 'Dashed']).name('Line Style');
+  appearance.add(params, 'opacity', 0.05, 1.0, 0.01).name('Opacity');
+
+  // ── Visual Effects ──
+  const vfx = gui.addFolder('Visual Effects');
+  vfx.add(params, 'trailLength', 0, 0.99, 0.01).name('Trail Length');
+  vfx.add(params, 'blendMode', ['source-over', 'multiply', 'screen', 'overlay', 'lighter']).name('Blend Mode');
+  vfx.add(params, 'colorMode', ['Solid', 'Rainbow', 'Gradient']).name('Color Mode');
+  vfx.addColor(params, 'gradientColor1').name('Gradient Start');
+  vfx.addColor(params, 'gradientColor2').name('Gradient End');
+  vfx.add(params, 'taperAmount', 0, 1, 0.01).name('Line Taper');
+
+  // ── Structure ──
+  const structure = gui.addFolder('Structure');
+  structure.add(params, 'lineCount', 5, 200, 1).name('Line Count')
+    .onChange(() => initLines());
+  structure.add(params, 'resolution', 5, 100, 1).name('Resolution')
+    .onChange(() => initLines());
+  structure.add(params, 'lineSpacing', 0.2, 3.0, 0.01).name('Line Spacing')
+    .onChange(() => initLines());
+  structure.add(params, 'overflow', 0, 0.5, 0.01).name('Edge Overflow')
+    .onChange(() => initLines());
+
+  // ── Geometry ──
+  const geometry = gui.addFolder('Geometry');
+  geometry.add(params, 'orientation', ['Vertical', 'Horizontal', 'Radial']).name('Orientation');
+  geometry.add(params, 'symmetry', ['None', 'Horizontal', 'Vertical', 'Both']).name('Symmetry');
+  geometry.add(params, 'perspectiveTilt', -1, 1, 0.01).name('Perspective Tilt')
+    .onChange(() => initLines());
+  geometry.add(params, 'rotation', 0, 360, 1).name('Rotation');
+  geometry.add(params, 'autoRotateSpeed', 0, 30, 0.5).name('Auto Rotate');
+
+  // ── Organic Noise ──
+  const noise = gui.addFolder('Organic Noise');
+  noise.add(params, 'amplitude', 0, 150, 1).name('Amplitude');
+  noise.add(params, 'frequency', 0.001, 0.05, 0.001).name('Frequency');
+  noise.add(params, 'driftSpeed', 0, 2, 0.01).name('Drift Speed');
+  noise.add(params, 'grouping', 0, 100, 1).name('Grouping')
+    .onChange(() => initLines());
+  noise.add(params, 'groupScale', 0.01, 1.0, 0.01).name('Group Scale')
+    .onChange(() => initLines());
+  noise.add(params, 'octaves', 1, 6, 1).name('Turbulence');
+  noise.add(params, 'noiseSeed', 1, 999, 1).name('Noise Seed')
+    .onChange(() => { perlin = new PerlinNoise(params.noiseSeed); initLines(); });
+
+  // ── Interaction ──
+  const interaction = gui.addFolder('Interaction');
+  interaction.add(params, 'cursorRadius', 10, 500, 1).name('Cursor Radius');
+  interaction.add(params, 'repulsion', 0, 30, 0.5).name('Push Force');
+  interaction.add(params, 'attractMode').name('Attract Mode');
+  interaction.add(params, 'springStiffness', 0.001, 0.2, 0.001).name('Spring Stiffness');
+  interaction.add(params, 'pushDamping', 0.5, 0.99, 0.01).name('Push Damping');
+  interaction.add(params, 'returnDamping', 0.5, 0.99, 0.01).name('Return Damping');
+  interaction.add(params, 'forceFalloff', 0.2, 6, 0.1).name('Force Falloff');
+  interaction.add(params, 'showCursor').name('Show Cursor')
+    .onChange((v) => {
+      const cur = v ? 'default' : 'none';
+      document.documentElement.style.cursor = cur;
+      document.body.style.cursor = cur;
+      canvas.style.cursor = cur;
+    });
+  interaction.add(params, 'showRadius').name('Show Radius');
+
+  // ── Physics ──
+  const physics = gui.addFolder('Physics');
+  physics.add(params, 'gravity', 0, 5, 0.1).name('Gravity');
+  physics.add(params, 'shockwaveForce', 0, 30, 0.5).name('Shockwave (click)');
+
+  // ── Presets ──
+  const presetFolder = gui.addFolder('Presets');
+  for (const name of Object.keys(presets)) {
+    presetFolder.add({ fn: () => applyPreset(name) }, 'fn').name(name);
+  }
+
+  // ── Utility ──
+  const utility = gui.addFolder('Utility');
+  utility.add({ fn: randomize }, 'fn').name('Randomize');
+  utility.add({ fn: exploreSimilar }, 'fn').name('Explore Similar');
+  utility.add({ fn: savePNG }, 'fn').name('Save as PNG');
+  utility.add({ fn: exportCode }, 'fn').name('Export Code');
+
+  // Start open
+  appearance.open();
+  vfx.open();
+  structure.close();
+  geometry.open();
+  noise.close();
+  interaction.close();
+  physics.open();
+  presetFolder.open();
+  utility.open();
+
+  addLockButtons();
+}
+
+const lockableParams = new Set([
+  'bgColor', 'lineColor', 'lineWidth', 'lineStyle', 'opacity',
+  'trailLength', 'blendMode', 'colorMode', 'gradientColor1', 'gradientColor2', 'taperAmount',
+  'lineCount', 'resolution', 'lineSpacing', 'overflow',
+  'orientation', 'symmetry', 'perspectiveTilt', 'rotation', 'autoRotateSpeed',
+  'amplitude', 'frequency', 'driftSpeed', 'grouping', 'groupScale', 'octaves', 'noiseSeed',
+  'cursorRadius', 'repulsion', 'springStiffness', 'pushDamping', 'returnDamping', 'forceFalloff',
+  'gravity', 'shockwaveForce',
+]);
+
+function addLockButtons() {
+  gui.controllersRecursive().forEach(controller => {
+    if (!lockableParams.has(controller.property)) return;
+
+    const btn = document.createElement('span');
+    btn.className = 'param-lock';
+    btn.title = 'Lock (preserve during randomize)';
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const prop = controller.property;
+      if (locks.has(prop)) {
+        locks.delete(prop);
+        btn.classList.remove('locked');
+      } else {
+        locks.add(prop);
+        btn.classList.add('locked');
+      }
+    });
+
+    controller.domElement.appendChild(btn);
+  });
+}
+
+
+/* ─────────────────────────────────────────────
+   14. RESIZE HANDLING
+   ───────────────────────────────────────────── */
+
+let resizeTimer;
+
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    resizeCanvas();
+    initLines();
+  }, 150);
+});
+
+
+/* ─────────────────────────────────────────────
+   15. INIT
+   ───────────────────────────────────────────── */
+
+resizeCanvas();
+initLines();
+setupGUI();
+requestAnimationFrame(animate);
+
+</script>
+</body>
+</html>
